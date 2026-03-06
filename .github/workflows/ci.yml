@@ -1,0 +1,243 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# CI/CD Pipeline — Multi-RAG AI Pipeline
+# Build, test, lint, and deploy to Kubernetes
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.11"
+  NODE_VERSION: "20"
+  REGISTRY: ${{ secrets.ECR_REGISTRY }}
+
+jobs:
+  # ── Backend: Lint & Test ─────────────────────────────────────────────────
+  backend-test:
+    name: Backend — Lint & Test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: multirag_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Lint (ruff)
+        run: ruff check app/ tests/
+
+      - name: Format check (black)
+        run: black --check app/ tests/
+
+      - name: Type check (mypy)
+        run: mypy app/ --ignore-missing-imports
+        continue-on-error: true
+
+      - name: Security scan (bandit)
+        run: |
+          pip install bandit
+          bandit -r app/ -ll -ii
+        continue-on-error: true
+
+      - name: Unit tests
+        run: pytest tests/unit/ -v --cov=app --cov-report=xml
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/multirag_test
+          REDIS_URL: redis://localhost:6379/0
+          ENVIRONMENT: development
+          JWT_SECRET_KEY: test-secret-key
+          SECRETS_BACKEND: env
+
+      - name: Integration tests
+        run: pytest tests/integration/ -v --timeout=60
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/multirag_test
+          REDIS_URL: redis://localhost:6379/0
+          ENVIRONMENT: development
+          JWT_SECRET_KEY: test-secret-key
+          SECRETS_BACKEND: env
+        continue-on-error: true
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+        with:
+          files: backend/coverage.xml
+        if: always()
+
+  # ── Frontend: Lint & Build ───────────────────────────────────────────────
+  frontend-test:
+    name: Frontend — Lint & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npx tsc --noEmit
+        continue-on-error: true
+
+      - name: Build
+        run: npm run build
+
+  # ── Dependency Scanning ──────────────────────────────────────────────────
+  security-scan:
+    name: Security — Dependency Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python dependency scan
+        uses: pypa/gh-action-pip-audit@v1.0.8
+        with:
+          inputs: backend/requirements.txt
+        continue-on-error: true
+
+      - name: Node dependency scan
+        run: |
+          cd frontend
+          npm audit --audit-level=high
+        continue-on-error: true
+
+  # ── Build & Push Docker Images ───────────────────────────────────────────
+  build-images:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+    needs: [backend-test, frontend-test]
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Login to ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & push backend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/Dockerfile.backend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/multirag-backend:${{ github.sha }}
+            ${{ env.REGISTRY }}/multirag-backend:latest
+
+      - name: Build & push frontend image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: infra/docker/Dockerfile.frontend
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/multirag-frontend:${{ github.sha }}
+            ${{ env.REGISTRY }}/multirag-frontend:latest
+
+  # ── Deploy to Kubernetes ─────────────────────────────────────────────────
+  deploy:
+    name: Deploy to Kubernetes
+    runs-on: ubuntu-latest
+    needs: [build-images]
+    if: github.ref == 'refs/heads/main'
+    environment: production
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Update kubeconfig
+        run: aws eks update-kubeconfig --name multirag-eks --region us-east-1
+
+      - name: Deploy to Kubernetes
+        run: |
+          # Update image tags
+          sed -i "s|\${REGISTRY}|${{ env.REGISTRY }}|g" infra/k8s/*.yaml
+          sed -i "s|:latest|:${{ github.sha }}|g" infra/k8s/*.yaml
+
+          # Apply manifests
+          kubectl apply -f infra/k8s/config.yaml
+          kubectl apply -f infra/k8s/backend.yaml
+
+          # Wait for rollout
+          kubectl -n multirag rollout status deployment/multirag-backend --timeout=300s
+
+      - name: Post-deploy health check
+        run: |
+          ENDPOINT=$(kubectl -n multirag get svc multirag-backend -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+          for i in {1..10}; do
+            if curl -sf "http://${ENDPOINT}/api/v1/health" > /dev/null 2>&1; then
+              echo "Health check passed!"
+              exit 0
+            fi
+            echo "Attempt $i: waiting..."
+            sleep 10
+          done
+          echo "Health check failed!"
+          exit 1

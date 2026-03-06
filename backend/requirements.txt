@@ -1,0 +1,62 @@
+# ── Core Framework ──
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+websockets>=12.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+python-multipart==0.0.20
+
+# ── Async HTTP ──
+httpx==0.28.1
+aiohttp==3.11.11
+
+# ── LLM SDKs ──
+openai==1.59.3
+google-generativeai==0.8.4
+anthropic==0.42.0
+
+# ── Embeddings & Vector DB ──
+tiktoken==0.8.0
+pinecone-client==5.0.1
+weaviate-client==4.10.4
+faiss-cpu==1.9.0.post1
+sentence-transformers==3.4.1
+
+# ── Document Processing ──
+pypdf==5.1.0
+python-docx==1.1.2
+beautifulsoup4==4.12.3
+lxml==5.3.0
+unstructured==0.16.12
+
+# ── Task Queue ──
+celery[redis]==5.4.0
+redis==5.2.1
+
+# ── Database ──
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+alembic==1.14.1
+
+# ── Auth & Security ──
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+cryptography==44.0.0
+boto3==1.36.2
+
+# ── Observability ──
+prometheus-client==0.21.1
+sentry-sdk[fastapi]==2.19.2
+structlog==24.4.0
+
+# ── Testing ──
+pytest==8.3.4
+pytest-asyncio==0.25.0
+pytest-cov==6.0.0
+httpx==0.28.1
+factory-boy==3.3.1
+
+# ── Linting ──
+ruff==0.8.6
+black==24.10.0
+mypy==1.14.1

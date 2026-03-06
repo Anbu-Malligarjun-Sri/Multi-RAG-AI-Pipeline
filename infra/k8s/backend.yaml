@@ -1,0 +1,97 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Kubernetes — Backend Deployment + Service
+# ──────────────────────────────────────────────────────────────────────────────
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: multirag-backend
+  namespace: multirag
+  labels:
+    app: multirag
+    component: backend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: multirag
+      component: backend
+  template:
+    metadata:
+      labels:
+        app: multirag
+        component: backend
+    spec:
+      serviceAccountName: multirag-sa
+      containers:
+        - name: backend
+          image: ${REGISTRY}/multi-rag-backend:latest
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: multirag-secrets
+            - configMapRef:
+                name: multirag-config
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: faiss-data
+              mountPath: /app/data
+      volumes:
+        - name: faiss-data
+          persistentVolumeClaim:
+            claimName: multirag-faiss-pvc
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: multirag-backend
+  namespace: multirag
+spec:
+  selector:
+    app: multirag
+    component: backend
+  ports:
+    - port: 80
+      targetPort: 8000
+  type: ClusterIP
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: multirag-backend-hpa
+  namespace: multirag
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: multirag-backend
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

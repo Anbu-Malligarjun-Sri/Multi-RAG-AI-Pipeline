@@ -1,0 +1,51 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Kubernetes — ConfigMap and Secrets (templates)
+# ──────────────────────────────────────────────────────────────────────────────
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: multirag
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: multirag-config
+  namespace: multirag
+data:
+  ENVIRONMENT: "production"
+  LOG_LEVEL: "INFO"
+  DEBUG: "false"
+  VECTOR_DB_PROVIDER: "faiss"
+  EMBEDDING_PROVIDER: "openai"
+  EMBEDDING_MODEL: "text-embedding-3-small"
+  DEFAULT_MAX_TOKENS: "1500"
+  DEFAULT_MAX_COST_USD: "5.00"
+  PROMETHEUS_ENABLED: "true"
+
+---
+# NOTE: Populate with real values via `kubectl create secret` or Sealed Secrets.
+# NEVER commit plaintext secrets to source control.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: multirag-secrets
+  namespace: multirag
+type: Opaque
+stringData:
+  JWT_SECRET_KEY: "REPLACE-WITH-SECURE-KEY"
+  DATABASE_URL: "postgresql+asyncpg://postgres:postgres@postgres-svc:5432/multirag"
+  REDIS_URL: "redis://redis-svc:6379/0"
+  CELERY_BROKER_URL: "redis://redis-svc:6379/1"
+  CELERY_RESULT_BACKEND: "redis://redis-svc:6379/2"
+  OPENAI_API_KEY: ""
+  GOOGLE_API_KEY: ""
+  ANTHROPIC_API_KEY: ""
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: multirag-sa
+  namespace: multirag
