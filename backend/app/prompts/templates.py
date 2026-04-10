@@ -9,6 +9,45 @@ from __future__ import annotations
 from app.models.schemas import TaskType
 
 
+_CODE_INTENT_HINTS = (
+    "write code",
+    "generate code",
+    "give me code",
+    "python code",
+    "javascript code",
+    "typescript code",
+    "java code",
+    "implement",
+    "implementation",
+    "function",
+    "class",
+    "snippet",
+    "script",
+    "algorithm",
+)
+
+
+def infer_task_type(user_prompt: str, declared_type: TaskType) -> TaskType:
+    """Upgrade obvious code prompts to code tasks even if the UI selected explanation."""
+    if declared_type == TaskType.CODE:
+        return declared_type
+
+    prompt = user_prompt.lower()
+    if any(hint in prompt for hint in _CODE_INTENT_HINTS):
+        return TaskType.CODE
+    return declared_type
+
+
+def _format_context_chunk(index: int, chunk: str) -> str:
+    """Format a context chunk without flattening multi-line or code content."""
+    cleaned = chunk.strip()
+    if not cleaned:
+        return f"  [{index}]"
+    if "\n" in cleaned:
+        return f"  [{index}]\n{cleaned}"
+    return f"  [{index}] {cleaned}"
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # 1. Per-LLM Answer Prompt
 # ──────────────────────────────────────────────────────────────────────────────
@@ -57,7 +96,7 @@ def build_answer_prompt(
     # Format context
     if context_chunks:
         context_str = "\n".join(
-            f"  [{i}] {chunk}" for i, chunk in enumerate(context_chunks, 1)
+            _format_context_chunk(i, chunk) for i, chunk in enumerate(context_chunks, 1)
         )
     else:
         context_str = "  (No external context provided. Use your training knowledge.)"
@@ -78,11 +117,72 @@ def build_answer_prompt(
         task_type=task_label,
         tone_instruction=tone_instruction,
     )
+
+    if task_type == TaskType.CODE:
+        system += (
+            "\n\nFor code tasks, provide a complete, runnable implementation, "
+            "include the code in executable_code, and keep the prose answer short."
+        )
+
     user = _USER_TEMPLATE.format(
         context=context_str,
         user_prompt=user_prompt,
         max_tokens=max_tokens,
     )
+    return system, user
+
+
+def build_code_fallback_prompt(
+    user_prompt: str,
+    context_chunks: list[str],
+    model_outputs: dict[str, dict] | None = None,
+    tone: str | None = None,
+) -> tuple[str, str]:
+    """Build a stricter prompt for code tasks when the primary pass returned prose."""
+    context_str = (
+        "\n".join(
+            _format_context_chunk(i, chunk) for i, chunk in enumerate(context_chunks, 1)
+        )
+        if context_chunks
+        else "  (No external context provided.)"
+    )
+
+    attempts_str = ""
+    if model_outputs:
+        attempt_lines = []
+        for model_name, output in model_outputs.items():
+            attempt_lines.append(
+                f"--- {model_name} ---\n"
+                f"Answer: {output.get('answer', 'N/A')}\n"
+                f"Code: {output.get('executable_code', 'N/A')}"
+            )
+        attempts_str = "\n\nPRIOR ATTEMPTS:\n" + "\n\n".join(attempt_lines)
+
+    tone_instruction = f"\nTone: {tone}." if tone else ""
+
+    system = (
+        "You are a senior software engineer. Produce a complete, runnable code solution. "
+        "You MUST return valid JSON only. The executable_code field is required. "
+        "The answer field should be a brief one-sentence summary, not a long explanation."
+        f"{tone_instruction}"
+    )
+
+    user = f"""ORIGINAL QUESTION: {user_prompt}
+
+CONTEXT:
+{context_str}
+{attempts_str}
+
+Return strict JSON with this shape:
+{{
+  "answer": "brief summary",
+  "rationale": ["why this implementation is correct"],
+  "confidence": 0.95,
+  "provenance": ["code-fallback"],
+  "executable_code": "complete runnable code only"
+}}
+"""
+
     return system, user
 
 
@@ -145,7 +245,7 @@ def build_rebuttal_prompt(
     """
     if context_chunks:
         context_str = "\n".join(
-            f"  [{i}] {chunk}" for i, chunk in enumerate(context_chunks, 1)
+            _format_context_chunk(i, chunk) for i, chunk in enumerate(context_chunks, 1)
         )
     else:
         context_str = "  (No external context)"

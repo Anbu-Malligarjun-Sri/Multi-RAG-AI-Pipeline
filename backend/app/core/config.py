@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     # ── Application ──────────────────────────────────────────────────────
     APP_NAME: str = "Multi-RAG AI Pipeline"
     APP_VERSION: str = "0.1.0"
-    ENVIRONMENT: Literal["development", "staging", "production"] = "development"
+    ENVIRONMENT: Literal["development", "staging", "production", "test"] = "development"
     DEBUG: bool = True
     LOG_LEVEL: str = "INFO"
 
@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     GOOGLE_API_KEY: str = ""
     ANTHROPIC_API_KEY: str = ""
+    GROQ_API_KEY: str = ""        # Free tier — https://console.groq.com/keys
 
     # ── Secrets Manager (production) ─────────────────────────────────────
     SECRETS_BACKEND: Literal["env", "aws", "gcp", "vault"] = "env"
@@ -79,10 +80,12 @@ class Settings(BaseSettings):
     RETRIEVAL_TOP_K: int = 8
 
     # ── Orchestration ────────────────────────────────────────────────────
-    DEFAULT_DEBATE_ROUNDS: int = 1
+    DEFAULT_DEBATE_ROUNDS: int = 0
     MAX_DEBATE_ROUNDS: int = 3
-    DEFAULT_MODELS: list[str] = ["openai:gpt-4o", "gemini-pro", "claude-sonnet-4-20250514"]
-    ADJUDICATOR_MODEL: str = "openai:gpt-4o"
+    DEFAULT_MODELS: list[str] = [
+        "groq:llama-3.1-8b-instant",
+    ]
+    ADJUDICATOR_MODEL: str = "groq:llama-3.1-8b-instant"
 
     # ── Cost Control ─────────────────────────────────────────────────────
     DEFAULT_MAX_TOKENS: int = 1500

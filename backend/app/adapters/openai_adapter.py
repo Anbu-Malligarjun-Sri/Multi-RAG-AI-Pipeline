@@ -9,7 +9,13 @@ import json
 import tiktoken
 from openai import AsyncOpenAI
 
-from app.adapters.base import BaseLLMAdapter, LLMRequest, LLMResponse
+from app.adapters.base import (
+    BaseLLMAdapter,
+    LLMRequest,
+    LLMResponse,
+    extract_code_block,
+    strip_markdown_fences,
+)
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -103,13 +109,15 @@ class OpenAIAdapter(BaseLLMAdapter):
     ) -> tuple[str, list[str], float, list[str], str | None]:
         """Attempt to parse JSON-structured LLM response."""
         try:
-            data = json.loads(raw)
+            data = json.loads(strip_markdown_fences(raw))
+            answer = data.get("answer", raw)
+            code = data.get("executable_code") or extract_code_block(answer) or extract_code_block(raw)
             return (
-                data.get("answer", raw),
+                answer,
                 data.get("rationale", []),
                 float(data.get("confidence", 0.0)),
                 data.get("provenance", []),
-                data.get("executable_code"),
+                code,
             )
         except (json.JSONDecodeError, ValueError):
-            return raw, [], 0.0, [], None
+            return raw, [], 0.0, [], extract_code_block(raw)

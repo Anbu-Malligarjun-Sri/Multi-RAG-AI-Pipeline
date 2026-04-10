@@ -8,7 +8,13 @@ import json
 
 import anthropic
 
-from app.adapters.base import BaseLLMAdapter, LLMRequest, LLMResponse
+from app.adapters.base import (
+    BaseLLMAdapter,
+    LLMRequest,
+    LLMResponse,
+    extract_code_block,
+    strip_markdown_fences,
+)
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -94,23 +100,18 @@ class ClaudeAdapter(BaseLLMAdapter):
         raw: str,
     ) -> tuple[str, list[str], float, list[str], str | None]:
         """Parse the structured JSON response from Claude."""
-        cleaned = raw.strip()
-        if cleaned.startswith("```json"):
-            cleaned = cleaned[7:]
-        if cleaned.startswith("```"):
-            cleaned = cleaned[3:]
-        if cleaned.endswith("```"):
-            cleaned = cleaned[:-3]
-        cleaned = cleaned.strip()
+        cleaned = strip_markdown_fences(raw)
 
         try:
             data = json.loads(cleaned)
+            answer = data.get("answer", raw)
+            code = data.get("executable_code") or extract_code_block(answer) or extract_code_block(raw)
             return (
-                data.get("answer", raw),
+                answer,
                 data.get("rationale", []),
                 float(data.get("confidence", 0.0)),
                 data.get("provenance", []),
-                data.get("executable_code"),
+                code,
             )
         except (json.JSONDecodeError, ValueError):
-            return raw, [], 0.0, [], None
+            return raw, [], 0.0, [], extract_code_block(raw)

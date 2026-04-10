@@ -6,7 +6,7 @@ import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.adapters.base import LLMRequest, LLMResponse
+from app.adapters.base import LLMRequest, LLMResponse, extract_code_block
 from app.adapters.openai_adapter import OpenAIAdapter
 from app.adapters.gemini_adapter import GeminiAdapter
 from app.adapters.claude_adapter import ClaudeAdapter
@@ -68,6 +68,12 @@ class TestOpenAIAdapter:
         assert rationale == []
         assert conf == 0.0
 
+    def test_parse_plain_text_with_code_fence(self):
+        raw = "Use this:\n```python\nprint('hello')\n```"
+        answer, rationale, conf, prov, code = OpenAIAdapter._parse_response(raw)
+        assert answer == raw
+        assert code == "print('hello')"
+
     def test_cost_estimation(self):
         adapter = OpenAIAdapter(api_key="test-key")
         cost = adapter._estimate_cost("gpt-4o", 1000, 500)
@@ -106,6 +112,12 @@ class TestClaudeAdapter:
         cost = adapter._estimate_cost("claude-sonnet-4-20250514", 1000, 500)
         # 1000 * 3.00 / 1M + 500 * 15.00 / 1M = 0.003 + 0.0075 = 0.0105
         assert abs(cost - 0.0105) < 0.001
+
+
+class TestResponseCodeExtraction:
+    def test_extract_code_block(self):
+        text = "Here is code:\n```python\nprint('hello')\n```"
+        assert extract_code_block(text) == "print('hello')"
 
 
 # ── LLMRequest tests ────────────────────────────────────────────────────────

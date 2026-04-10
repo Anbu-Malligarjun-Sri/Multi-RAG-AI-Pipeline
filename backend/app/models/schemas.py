@@ -42,11 +42,16 @@ class UserAPIKeys(BaseModel):
     openai: str | None = None
     gemini: str | None = None
     claude: str | None = None
+    groq: str | None = None       # Free — https://console.groq.com/keys
 
 
 class RequestOptions(BaseModel):
     models: list[str] = Field(
-        default=["openai:gpt-4o", "gemini-pro", "claude-sonnet-4-20250514"],
+        default=[
+            "groq:llama-3.3-70b-versatile",
+            "groq:mixtral-8x7b-32768",
+            "groq:gemma2-9b-it",
+        ],
         description="Models to call, in provider:model format.",
     )
     debate_rounds: int = Field(default=1, ge=0, le=3)
@@ -119,6 +124,7 @@ class MultiRAGResponse(BaseModel):
     request_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     status: RequestStatus = RequestStatus.COMPLETED
     final_answer: str = ""
+    executable_code: str | None = None
     adjudicator_reasoning: str | None = None
     provenance: list[ProvenanceItem] = Field(default_factory=list)
     per_model: dict[str, ModelOutput] = Field(default_factory=dict)

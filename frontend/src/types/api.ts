@@ -84,6 +84,7 @@ export interface MultiRAGResponse {
   request_id: string;
   status: RequestStatus;
   final_answer: string;
+  executable_code?: string;
   adjudicator_reasoning?: string;
   provenance: ProvenanceItem[];
   per_model: Record<string, ModelOutput>;

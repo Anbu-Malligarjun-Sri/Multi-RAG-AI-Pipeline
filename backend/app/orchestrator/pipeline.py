@@ -46,8 +46,11 @@ from app.orchestrator.debate import DebateStrategyRunner
 from app.prompts.templates import (
     build_adjudicator_prompt,
     build_answer_prompt,
+    build_code_fallback_prompt,
     build_rebuttal_prompt,
+    infer_task_type,
 )
+from app.adapters.base import extract_code_block
 from app.retrieval.retriever import retrieve_context
 
 logger = get_logger(__name__)
@@ -73,11 +76,12 @@ class PipelineOrchestrator:
         """Execute the full pipeline and return the aggregated response."""
         request_id = str(uuid.uuid4())
         start = time.perf_counter()
+        effective_task_type = infer_task_type(request.prompt, request.task_type)
 
         logger.info(
             "pipeline_start",
             request_id=request_id,
-            task_type=request.task_type,
+            task_type=effective_task_type,
             models=request.options.models,
             debate_rounds=request.options.debate_rounds,
         )
@@ -87,7 +91,11 @@ class PipelineOrchestrator:
             context_chunks = await self._retrieve(request)
 
             # Step 2 — Parallel per-LLM RAG runs
-            model_outputs = await self._parallel_llm_calls(request, context_chunks)
+            model_outputs = await self._parallel_llm_calls(
+                request,
+                context_chunks,
+                effective_task_type,
+            )
 
             # Step 3 — Debate rounds (if enabled)
             debate_log: list[DebateEntry] = []
@@ -114,6 +122,17 @@ class PipelineOrchestrator:
             )
             provenance_items = provenance_items + extra_provenance
 
+            if effective_task_type == TaskType.CODE:
+                final_answer = await self._ensure_code_answer(
+                    request=request,
+                    context_chunks=context_chunks,
+                    outputs=model_outputs,
+                    final_answer=final_answer,
+                    adjudicator_reasoning=adjudicator_reasoning,
+                )
+
+            executable_code = self._select_code_answer(model_outputs, final_answer)
+
             # Step 5 — Build metrics
             metrics = self._compute_metrics(model_outputs, debate_log, start)
 
@@ -130,6 +149,7 @@ class PipelineOrchestrator:
                 request_id=request_id,
                 status=RequestStatus.COMPLETED,
                 final_answer=final_answer,
+                executable_code=executable_code,
                 adjudicator_reasoning=adjudicator_reasoning,
                 provenance=provenance_items,
                 per_model={
@@ -161,13 +181,13 @@ class PipelineOrchestrator:
             # Prometheus
             elapsed = time.perf_counter() - start
             PIPELINE_RUNS.labels(task_type=request.task_type, status="completed").inc()
-            PIPELINE_DURATION.labels(task_type=request.task_type).observe(elapsed)
+            PIPELINE_DURATION.labels(task_type=effective_task_type).observe(elapsed)
 
             return response
 
         except Exception as exc:
             logger.error("pipeline_error", request_id=request_id, error=str(exc))
-            PIPELINE_RUNS.labels(task_type=request.task_type, status="failed").inc()
+            PIPELINE_RUNS.labels(task_type=effective_task_type, status="failed").inc()
             return MultiRAGResponse(
                 request_id=request_id,
                 status=RequestStatus.FAILED,
@@ -199,13 +219,16 @@ class PipelineOrchestrator:
     # ── Step 2: Parallel LLM calls ──────────────────────────────────────
 
     async def _parallel_llm_calls(
-        self, request: MultiRAGRequest, context_chunks: list[str]
+        self,
+        request: MultiRAGRequest,
+        context_chunks: list[str],
+        task_type: TaskType,
     ) -> dict[str, LLMResponse]:
         """Call each model in parallel and collect normalised responses."""
         system_prompt, user_prompt = build_answer_prompt(
             user_prompt=request.prompt,
             context_chunks=context_chunks,
-            task_type=request.task_type,
+            task_type=task_type,
             max_tokens=request.options.max_tokens,
             tone=request.tone,
         )
@@ -380,7 +403,7 @@ class PipelineOrchestrator:
 
         system_prompt, user_prompt = build_adjudicator_prompt(
             user_prompt=request.prompt,
-            task_type=request.task_type,
+            task_type=infer_task_type(request.prompt, request.task_type),
             model_outputs=model_output_dicts,
             debate_log=debate_dicts,
         )
@@ -441,3 +464,63 @@ class PipelineOrchestrator:
             debate_rounds_executed=max((e.round for e in debate_log), default=0),
             latency_total_ms=int((time.perf_counter() - pipeline_start) * 1000),
         )
+
+    @staticmethod
+    def _select_code_answer(outputs: dict[str, LLMResponse], final_answer: str) -> str | None:
+        for out in outputs.values():
+            if out.executable_code and out.executable_code.strip():
+                return out.executable_code.strip()
+
+        extracted = extract_code_block(final_answer)
+        if extracted:
+            return extracted
+
+        return None
+
+    async def _ensure_code_answer(
+        self,
+        request: MultiRAGRequest,
+        context_chunks: list[str],
+        outputs: dict[str, LLMResponse],
+        final_answer: str,
+        adjudicator_reasoning: str | None,
+    ) -> str:
+        """Return a code answer for code tasks, falling back to a code-only synthesis pass."""
+        existing_code = self._select_code_answer(outputs, final_answer)
+        if existing_code:
+            return existing_code
+
+        model_output_dicts = {
+            name: {
+                "answer": out.answer,
+                "rationale": out.rationale,
+                "confidence": out.confidence,
+                "provenance": out.provenance,
+                "executable_code": out.executable_code,
+            }
+            for name, out in outputs.items()
+        }
+
+        system_prompt, user_prompt = build_code_fallback_prompt(
+            user_prompt=request.prompt,
+            context_chunks=context_chunks,
+            model_outputs=model_output_dicts,
+            tone=request.tone,
+        )
+
+        adj_spec = self._settings.ADJUDICATOR_MODEL
+        adapter, model_id = get_adapter(adj_spec, request.user_api_keys)
+        llm_req = LLMRequest(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            max_tokens=max(request.options.max_tokens, 1200),
+            temperature=0.0,
+            model=model_id,
+        )
+        resp = await adapter.send_prompt(llm_req)
+
+        code = resp.executable_code or extract_code_block(resp.answer)
+        if code:
+            return code
+
+        return final_answer

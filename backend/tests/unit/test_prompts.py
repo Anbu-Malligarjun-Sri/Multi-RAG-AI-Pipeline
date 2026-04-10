@@ -7,8 +7,10 @@ import pytest
 
 from app.prompts.templates import (
     build_adjudicator_prompt,
+    build_code_fallback_prompt,
     build_answer_prompt,
     build_rebuttal_prompt,
+    infer_task_type,
 )
 from app.models.schemas import TaskType
 
@@ -33,6 +35,7 @@ class TestBuildAnswerPrompt:
             task_type=TaskType.CODE,
         )
         assert "code" in system.lower()
+        assert "executable_code" in system or "executable_code" in user
 
     def test_tone_included(self):
         system, user = build_answer_prompt(
@@ -50,6 +53,14 @@ class TestBuildAnswerPrompt:
             task_type=TaskType.EXPLANATION,
         )
         assert "No external context" in user
+
+    def test_infer_task_type_from_code_prompt(self):
+        inferred = infer_task_type("Give me python code for bubble sort", TaskType.EXPLANATION)
+        assert inferred == TaskType.CODE
+
+    def test_infer_task_type_keeps_non_code_prompt(self):
+        inferred = infer_task_type("Explain bubble sort", TaskType.EXPLANATION)
+        assert inferred == TaskType.EXPLANATION
 
 
 class TestBuildRebuttalPrompt:
@@ -111,3 +122,14 @@ class TestBuildAdjudicatorPrompt:
         )
         assert "DEBATE" in user
         assert "point 1" in user
+
+
+class TestBuildCodeFallbackPrompt:
+    def test_code_fallback_requires_code(self):
+        system, user = build_code_fallback_prompt(
+            user_prompt="Write bubble sort in Python",
+            context_chunks=["Sorting context"],
+            model_outputs={"model-a": {"answer": "prose only", "executable_code": None}},
+        )
+        assert "executable_code" in system
+        assert "complete runnable code only" in user.lower()

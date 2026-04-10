@@ -7,6 +7,7 @@ can call any model through a single, normalised API.
 
 from __future__ import annotations
 
+import re
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -21,6 +22,34 @@ from app.core.resilience import (
 )
 
 logger = get_logger(__name__)
+
+
+_FENCED_CODE_BLOCK = re.compile(r"```(?:\w+)?\n([\s\S]*?)```", re.MULTILINE)
+
+
+def strip_markdown_fences(text: str) -> str:
+    """Remove a single outer markdown code fence wrapper if present."""
+    cleaned = text.strip()
+    if cleaned.startswith("```json"):
+        cleaned = cleaned[7:]
+    if cleaned.startswith("```"):
+        cleaned = cleaned[3:]
+    if cleaned.endswith("```"):
+        cleaned = cleaned[:-3]
+    return cleaned.strip()
+
+
+def extract_code_block(text: str | None) -> str | None:
+    """Extract the first fenced code block from a response, if present."""
+    if not text:
+        return None
+
+    match = _FENCED_CODE_BLOCK.search(text)
+    if not match:
+        return None
+
+    code = match.group(1).strip()
+    return code or None
 
 
 @dataclass

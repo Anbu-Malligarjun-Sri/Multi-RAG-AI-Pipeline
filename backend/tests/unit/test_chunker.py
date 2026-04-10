@@ -29,7 +29,9 @@ class TestChunkText:
             assert chunk.chunk_index >= 0
 
     def test_fingerprint_uniqueness(self):
-        text = "Different text A. " * 50 + "Different text B. " * 50
+        text = "\n".join(
+            f"Section {i}: unique content about topic {i}." for i in range(1, 80)
+        )
         chunks = chunk_text(text, doc_id="test", chunk_size=200, chunk_overlap=20)
         fingerprints = [c.fingerprint for c in chunks]
         assert len(set(fingerprints)) == len(fingerprints)  # All unique
@@ -51,3 +53,18 @@ class TestChunkText:
         chunks = chunk_text(text, doc_id="test", chunk_size=1000, chunk_overlap=0)
         assert len(chunks) == 1
         assert "  " not in chunks[0].text  # No double spaces
+
+    def test_code_block_preserves_indentation_and_newlines(self):
+        text = """def hello_world():
+    value = 1
+    if value:
+        return value
+
+print(hello_world())
+"""
+        chunks = chunk_text(text, doc_id="code-doc", chunk_size=1000, chunk_overlap=0)
+
+        assert len(chunks) == 1
+        assert chunks[0].text.startswith("def hello_world():\n    value = 1")
+        assert "\n        return value\n" in chunks[0].text
+        assert "print(hello_world())" in chunks[0].text

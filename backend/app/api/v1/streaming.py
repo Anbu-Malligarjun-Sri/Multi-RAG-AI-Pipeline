@@ -24,7 +24,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.adapters.base import LLMResponse
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.models.schemas import DebateEntry, MultiRAGRequest
+from app.models.schemas import DebateEntry, MultiRAGRequest, TaskType
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["WebSocket Streaming"])
@@ -82,11 +82,15 @@ class StreamingPipelineOrchestrator:
         from app.prompts.templates import (
             build_adjudicator_prompt,
             build_answer_prompt,
+            build_code_fallback_prompt,
             build_rebuttal_prompt,
+            infer_task_type,
         )
+        from app.adapters.base import extract_code_block
         from app.retrieval.retriever import retrieve_context
 
         start = time.perf_counter()
+        effective_task_type = infer_task_type(request.prompt, request.task_type)
 
         await self.emit("pipeline_start", {
             "models": request.options.models,
@@ -121,7 +125,7 @@ class StreamingPipelineOrchestrator:
         system_prompt, user_prompt = build_answer_prompt(
             user_prompt=request.prompt,
             context_chunks=context_chunks,
-            task_type=request.task_type,
+                task_type=effective_task_type,
             max_tokens=request.options.max_tokens,
             tone=request.tone,
         )
@@ -245,7 +249,7 @@ class StreamingPipelineOrchestrator:
 
             sys_p, usr_p = build_adjudicator_prompt(
                 user_prompt=request.prompt,
-                task_type=request.task_type,
+                task_type=effective_task_type,
                 model_outputs=model_output_dicts,
                 debate_log=debate_dicts,
             )
@@ -283,6 +287,55 @@ class StreamingPipelineOrchestrator:
                 ]
                 adj_reasoning = f"Adjudicator parse failed; fell back to {best.model}."
 
+        if effective_task_type == TaskType.CODE:
+            existing_code = None
+            for out in model_outputs.values():
+                if out.executable_code and out.executable_code.strip():
+                    existing_code = out.executable_code.strip()
+                    break
+            if not existing_code:
+                existing_code = extract_code_block(final_answer)
+
+            if not existing_code:
+                model_output_dicts = {
+                    name: {
+                        "answer": out.answer,
+                        "rationale": out.rationale,
+                        "confidence": out.confidence,
+                        "provenance": out.provenance,
+                        "executable_code": out.executable_code,
+                    }
+                    for name, out in model_outputs.items()
+                }
+                sys_p, usr_p = build_code_fallback_prompt(
+                    user_prompt=request.prompt,
+                    context_chunks=context_chunks,
+                    model_outputs=model_output_dicts,
+                    tone=request.tone,
+                )
+                adj_spec = self._settings.ADJUDICATOR_MODEL
+                adapter, model_id = get_adapter(adj_spec, request.user_api_keys)
+                llm_req = LLMRequest(
+                    system_prompt=sys_p,
+                    user_prompt=usr_p,
+                    max_tokens=max(request.options.max_tokens, 1200),
+                    temperature=0.0,
+                    model=model_id,
+                )
+                resp = await adapter.send_prompt(llm_req)
+                existing_code = resp.executable_code or extract_code_block(resp.answer)
+
+            if existing_code:
+                final_answer = existing_code
+
+        executable_code = None
+        for out in model_outputs.values():
+            if out.executable_code and out.executable_code.strip():
+                executable_code = out.executable_code.strip()
+                break
+        if not executable_code:
+            executable_code = extract_code_block(final_answer)
+
         await self.emit("adjudication_complete", {
             "final_answer_preview": final_answer[:300],
         })
@@ -306,6 +359,7 @@ class StreamingPipelineOrchestrator:
             request_id=self._request_id,
             status=RequestStatus.COMPLETED,
             final_answer=final_answer,
+            executable_code=executable_code,
             adjudicator_reasoning=adj_reasoning,
             provenance=provenance_items,
             per_model={

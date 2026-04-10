@@ -11,10 +11,12 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { MarkdownRenderer } from "@/components/ui/MarkdownRenderer";
+import { CodeBlock } from "@/components/ui/CodeBlock";
 import { MetricsStrip } from "./MetricsStrip";
 import { ProvenanceChain } from "./ProvenanceChain";
 import type { MultiRAGResponse } from "@/types/api";
 import { motion } from "framer-motion";
+import { buildCopyText, getResponseCode } from "@/lib/export";
 
 interface ResultsPanelProps {
   response: MultiRAGResponse;
@@ -23,9 +25,10 @@ interface ResultsPanelProps {
 export const ResultsPanel: React.FC<ResultsPanelProps> = ({ response }) => {
   const [showReasoning, setShowReasoning] = useState(false);
   const [copied, setCopied] = useState(false);
+  const responseCode = getResponseCode(response);
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(response.final_answer);
+    await navigator.clipboard.writeText(buildCopyText(response));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -92,6 +95,15 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({ response }) => {
           )}
         </button>
         <MarkdownRenderer content={response.final_answer} />
+
+        {responseCode && (
+          <div className="mt-5 space-y-2">
+            <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Generated Code
+            </div>
+            <CodeBlock code={responseCode} language="python" />
+          </div>
+        )}
       </div>
 
       {/* Provenance */}

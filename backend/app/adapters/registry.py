@@ -13,6 +13,7 @@ from app.adapters.base import BaseLLMAdapter
 from app.adapters.openai_adapter import OpenAIAdapter
 from app.adapters.gemini_adapter import GeminiAdapter
 from app.adapters.claude_adapter import ClaudeAdapter
+from app.adapters.groq_adapter import GroqAdapter
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.models.schemas import UserAPIKeys
@@ -25,6 +26,7 @@ ADAPTER_REGISTRY: dict[str, Type[BaseLLMAdapter]] = {
     "openai": OpenAIAdapter,
     "gemini": GeminiAdapter,
     "claude": ClaudeAdapter,
+    "groq": GroqAdapter,          # ← free tier open-source models
 }
 
 # Map model strings like "openai:gpt-4o" → (provider, model_id)
@@ -35,6 +37,10 @@ PROVIDER_ALIAS: dict[str, str] = {
     "google": "gemini",
     "claude": "claude",
     "anthropic": "claude",
+    "groq": "groq",               # ← "groq:llama-3.3-70b-versatile"
+    "llama": "groq",              # ← "llama:llama-3.3-70b-versatile"
+    "mixtral": "groq",            # ← "mixtral:mixtral-8x7b-32768"
+    "gemma": "groq",              # ← "gemma:gemma2-9b-it"
 }
 
 
@@ -71,6 +77,7 @@ def _resolve_api_key(
             "openai": "openai",
             "gemini": "gemini",
             "claude": "claude",
+            "groq": "groq",
         }
         attr = key_attr_map.get(provider)
         if attr:
@@ -83,6 +90,7 @@ def _resolve_api_key(
         "openai": settings.OPENAI_API_KEY,
         "gemini": settings.GOOGLE_API_KEY,
         "claude": settings.ANTHROPIC_API_KEY,
+        "groq": settings.GROQ_API_KEY,
     }
     key = key_map.get(provider, "")
     if not key:

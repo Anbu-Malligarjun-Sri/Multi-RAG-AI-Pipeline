@@ -19,6 +19,12 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 
+_CODE_MARKER_PATTERNS = (
+    r"^\s*(def|class|async\s+def|function|const|let|var|import|from|return|if|for|while|try|catch|except|public|private|protected)\b",
+    r"[{};<>]=|=>|::|#include|</\w+>|\bconsole\.log\b|\bprint\s*\(",
+)
+
+
 @dataclass
 class Chunk:
     """A single text chunk with metadata."""
@@ -35,6 +41,64 @@ class Chunk:
     def fingerprint(self) -> str:
         """SHA-256 of chunk text for dedup / cache keying."""
         return hashlib.sha256(self.text.encode()).hexdigest()
+
+
+def _looks_like_code(text: str) -> bool:
+    """Heuristically detect whether text is code or code-heavy markup."""
+    cleaned = text.replace("\r\n", "\n").replace("\r", "\n")
+    if "```" in cleaned:
+        return True
+
+    lines = [line for line in cleaned.splitlines() if line.strip()]
+    if not lines:
+        return False
+
+    score = 0
+    indented_lines = sum(1 for line in lines if line.startswith(("    ", "\t")))
+    if indented_lines:
+        score += 2
+
+    marker_hits = 0
+    for line in lines:
+        if any(re.search(pattern, line) for pattern in _CODE_MARKER_PATTERNS):
+            marker_hits += 1
+
+    if marker_hits:
+        score += 2 if marker_hits / len(lines) >= 0.2 else 1
+
+    punctuation_lines = sum(1 for line in lines if line.rstrip().endswith(("{", "}", ";", ":")))
+    if punctuation_lines and punctuation_lines / len(lines) >= 0.25:
+        score += 1
+
+    return score >= 2
+
+
+def _normalize_prose_text(text: str) -> str:
+    """Normalize prose while preserving paragraph boundaries."""
+    cleaned = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not cleaned:
+        return ""
+
+    paragraphs = [
+        re.sub(r"[ \t]+", " ", paragraph).strip()
+        for paragraph in re.split(r"\n{2,}", cleaned)
+        if paragraph.strip()
+    ]
+    return "\n\n".join(paragraphs)
+
+
+def _normalize_text(text: str) -> tuple[str, bool]:
+    """Prepare text for chunking and preserve code formatting when needed."""
+    cleaned = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not cleaned:
+        return "", False
+
+    is_code = _looks_like_code(cleaned)
+    if is_code:
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    else:
+        cleaned = _normalize_prose_text(cleaned)
+    return cleaned, is_code
 
 
 def chunk_text(
@@ -68,8 +132,7 @@ def chunk_text(
     size = chunk_size or settings.CHUNK_SIZE
     overlap = chunk_overlap or settings.CHUNK_OVERLAP
 
-    # Normalize whitespace
-    text = re.sub(r"\s+", " ", text).strip()
+    text, is_code = _normalize_text(text)
 
     chunks: list[Chunk] = []
     start = 0
@@ -78,11 +141,15 @@ def chunk_text(
     while start < len(text):
         end = min(start + size, len(text))
 
-        # Try to break at sentence boundary
+        # Try to break at a natural boundary.
         if end < len(text):
-            last_period = text.rfind(".", start, end)
             last_newline = text.rfind("\n", start, end)
-            break_point = max(last_period, last_newline)
+            if is_code:
+                break_point = last_newline
+            else:
+                last_period = text.rfind(".", start, end)
+                break_point = max(last_period, last_newline)
+
             if break_point > start + size // 2:
                 end = break_point + 1
 
@@ -100,7 +167,17 @@ def chunk_text(
             )
             idx += 1
 
-        start = end - overlap if end < len(text) else len(text)
+        if end >= len(text):
+            start = len(text)
+        elif is_code:
+            next_start = max(end - overlap, 0)
+            if next_start > 0:
+                line_start = text.rfind("\n", 0, next_start)
+                if line_start != -1:
+                    next_start = line_start + 1
+            start = next_start
+        else:
+            start = end - overlap
 
     logger.info("chunking_complete", doc_id=doc_id, chunks=len(chunks))
     return chunks
