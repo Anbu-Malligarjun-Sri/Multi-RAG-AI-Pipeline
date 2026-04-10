@@ -122,7 +122,7 @@ class PipelineOrchestrator:
             )
             provenance_items = provenance_items + extra_provenance
 
-            if effective_task_type == TaskType.CODE:
+            if effective_task_type == TaskType.CODE or request.options.fetch_code:
                 final_answer = await self._ensure_code_answer(
                     request=request,
                     context_chunks=context_chunks,

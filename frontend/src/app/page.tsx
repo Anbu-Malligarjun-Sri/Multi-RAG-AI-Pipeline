@@ -94,6 +94,11 @@ export default function HomePage() {
     if (!prompt.trim() || state.isRunning) return;
     reset();
     const effectiveTaskType = looksLikeCodeRequest(prompt) ? "code" : taskType;
+    const isCodeTask = effectiveTaskType === "code";
+    
+    // For code tasks, use higher token limit (up to 4096) to ensure complete code generation
+    const codeOptimizedTokens = Math.min(Math.max(settings.max_tokens, 2048), 4096);
+    
     run({
       prompt,
       task_type: effectiveTaskType,
@@ -104,10 +109,11 @@ export default function HomePage() {
         debate_rounds: settings.debate_rounds,
         debate_strategy: settings.debate_strategy,
         max_cost_usd: settings.max_cost_usd,
-        max_tokens: settings.max_tokens,
+        max_tokens: isCodeTask ? codeOptimizedTokens : settings.max_tokens,
         temperature: settings.temperature,
         include_provenance: settings.include_provenance,
         run_sandbox: settings.run_sandbox,
+        fetch_code: isCodeTask, // Explicitly request code extraction and fallback synthesis
       },
     });
   }, [prompt, taskType, apiKeys, tone, settings, state.isRunning, run, reset]);

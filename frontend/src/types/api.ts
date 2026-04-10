@@ -31,6 +31,7 @@ export interface RequestOptions {
   temperature: number;
   include_provenance: boolean;
   run_sandbox: boolean;
+  fetch_code?: boolean;
 }
 
 export interface MultiRAGRequest {

@@ -57,10 +57,11 @@ class RequestOptions(BaseModel):
     debate_rounds: int = Field(default=1, ge=0, le=3)
     debate_strategy: DebateStrategy = DebateStrategy.PARALLEL_ADJUDICATE
     max_cost_usd: float = Field(default=5.00, gt=0, le=100.0)
-    max_tokens: int = Field(default=1500, gt=0, le=32000)
+    max_tokens: int = Field(default=2048, gt=0, le=4096, description="Max tokens for code tasks; capped at 4096. Default 2048 for code, 1500 for others.")
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     include_provenance: bool = True
     run_sandbox: bool = False
+    fetch_code: bool = Field(default=False, description="Explicitly request executable code extraction and fallback synthesis.")
 
 
 # ── Request ──────────────────────────────────────────────────────────────────
@@ -76,6 +77,11 @@ class MultiRAGRequest(BaseModel):
     user_api_keys: UserAPIKeys | None = None
     options: RequestOptions = Field(default_factory=RequestOptions)
     tone: str | None = Field(default=None, max_length=100)
+    
+    @property
+    def code(self) -> bool:
+        """Convenience property: returns True if task is CODE or fetch_code is set."""
+        return self.task_type == TaskType.CODE or self.options.fetch_code
 
 
 # ── Per-model output ────────────────────────────────────────────────────────

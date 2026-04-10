@@ -287,7 +287,7 @@ class StreamingPipelineOrchestrator:
                 ]
                 adj_reasoning = f"Adjudicator parse failed; fell back to {best.model}."
 
-        if effective_task_type == TaskType.CODE:
+        if effective_task_type == TaskType.CODE or request.options.fetch_code:
             existing_code = None
             for out in model_outputs.values():
                 if out.executable_code and out.executable_code.strip():
